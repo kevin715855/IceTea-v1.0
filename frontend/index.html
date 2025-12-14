@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+
+    <!-- 
+        Cấu hình Viewport: Rất quan trọng cho các ứng dụng PWA và ứng dụng sử dụng Camera
+        Nó đảm bảo ứng dụng hiển thị đúng trên thiết bị di động và ngăn người dùng phóng to (zoom)
+    -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=0"
+    />
+
+    <!-- Link tới Web App Manifest cho chức năng PWA -->
+    <link rel="manifest" href="/manifest.json" />
+
+    <!-- Icon ứng dụng (thay thế bằng icon dự án của bạn) -->
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+
+    <title>Web Scanner PWA</title>
+  </head>
+  <body style="margin: 0; min-height: 100vh">
+    <!-- 
+        Điểm gắn kết (Mount Point): React sẽ tải toàn bộ ứng dụng vào thẻ div này.
+    -->
+    <div id="root"></div>
+
+    <!-- 
+        Tải mã JavaScript chính: Vite sử dụng <script type="module"> 
+        để tải file main.jsx (nơi khởi tạo React).
+    -->
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
