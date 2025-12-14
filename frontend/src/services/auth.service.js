@@ -1,48 +1,75 @@
+import httpClient from '../utils/httpClient';
+import { AUTH_CONFIG, USER_ROLES } from '../constants';
 
-import axios from "axios";
-
-const API_BASE_URL = "http://localhost:5000/api/auth";
-
-const http = axios.create({
-  baseURL: API_BASE_URL,
-  headers: {
-    "Content-Type": "application/json",
-  },
-});
-
-const login = async (username, password) => {
-  // Trong ứng dụng thực tế:
-  // return http.post("/login", { username, password });
-
-  // GIẢ LẬP: Xác thực dựa trên tên người dùng
-  await new Promise(resolve => setTimeout(resolve, 500)); // Simulate API delay
-
-  if (username === 'admin' && password === '123456') {
-    return {
-      data: {
-        id: 1,
-        token: 'admin_jwt_token',
-        role: 'admin',
-        username: 'admin'
-      }
-    };
-  } else if (username === 'staff' && password === '123456') {
-    return {
-      data: {
-        id: 2,
-        token: 'staff_jwt_token',
-        role: 'staff',
-        username: 'staff'
-      }
-    };
-  } else {
-    throw new Error("Invalid credentials");
+/**
+ * Authentication Service
+ * Handles all authentication related API calls
+ */
+class AuthService {
+  /**
+   * Login user
+   * @param {string} username - User's username
+   * @param {string} password - User's password
+   * @returns {Promise} Response with user data and token
+   */
+  async login(username, password) {
+    return httpClient.post('/auth/login', { username, password });
   }
-};
 
-const AuthService = {
-  login,
-  // Thêm các hàm khác: register, logout (thường chỉ xóa token ở FE), refresh token
-};
+  /**
+   * Register new user (Admin only)
+   * @param {Object} userData - User registration data
+   * @returns {Promise} Response with created user
+   */
+  async register(userData) {
+    return httpClient.post('/auth/register', userData);
+  }
 
-export default AuthService;
+  /**
+   * Verify token
+   * @returns {Promise} Response with user data if token is valid
+   */
+  async verifyToken() {
+    return httpClient.get('/auth/verify');
+  }
+
+  /**
+   * Refresh authentication token
+   * @param {string} refreshToken - Refresh token
+   * @returns {Promise} Response with new access token
+   */
+  async refreshToken(refreshToken) {
+    return httpClient.post('/auth/refresh', { refreshToken });
+  }
+
+  /**
+   * Change password
+   * @param {string} oldPassword - Current password
+   * @param {string} newPassword - New password
+   * @returns {Promise} Response confirming password change
+   */
+  async changePassword(oldPassword, newPassword) {
+    return httpClient.post('/auth/change-password', { oldPassword, newPassword });
+  }
+
+  /**
+   * Request password reset
+   * @param {string} email - User's email
+   * @returns {Promise} Response confirming reset email sent
+   */
+  async requestPasswordReset(email) {
+    return httpClient.post('/auth/forgot-password', { email });
+  }
+
+  /**
+   * Reset password with token
+   * @param {string} token - Reset token
+   * @param {string} newPassword - New password
+   * @returns {Promise} Response confirming password reset
+   */
+  async resetPassword(token, newPassword) {
+    return httpClient.post('/auth/reset-password', { token, newPassword });
+  }
+}
+
+export default new AuthService();

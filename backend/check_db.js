@@ -3,7 +3,7 @@ const mysql = require("mysql2");
 const db = mysql.createConnection({
     host: "localhost",
     user: "root",
-    password: "Dunglamkh0n!nh", 
+    password: "123456",
     database: "myapp",
 });
 
@@ -27,7 +27,7 @@ db.connect(err => {
             console.log("💡 Chạy: mysql -u root -p < backend/database/create_tables.sql\n");
         } else {
             console.log(`✅ Bảng 'users' OK - Có ${result[0].count} user\n`);
-            
+
             // Hiển thị danh sách users
             db.query("SELECT id, username, role FROM users", (err, users) => {
                 if (!err && users.length > 0) {
@@ -48,7 +48,7 @@ db.connect(err => {
             console.log("💡 Chạy: mysql -u root -p < backend/database/create_tables.sql\n");
         } else {
             console.log(`✅ Bảng 'scans' OK - Có ${result[0].count} bản ghi\n`);
-            
+
             // Hiển thị 5 scan gần nhất
             const sql = `
                 SELECT s.id, s.content, u.username, s.timestamp 

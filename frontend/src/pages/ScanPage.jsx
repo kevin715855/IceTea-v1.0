@@ -1,231 +1,245 @@
-import React, { useState, useEffect, useRef } from 'react';
-import ScanService from '../services/scan.service';
-import { BrowserMultiFormatReader } from '@zxing/library';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useCamera, useScanner } from '../hooks';
+import ScanService from '../services/scan.service';
+import { Card, Button, Alert } from '../components/common';
+import { toMySQLDateTime, toVietnameseDateTime } from '../utils/dateUtils';
+import { STATUS_TYPES } from '../constants';
 
-function ScanPage() {
-    const videoRef = useRef(null);
-    const [scanStatus, setScanStatus] = useState("Đang chờ quyền truy cập camera...");
-    const [scanResult, setScanResult] = useState(null);
-    const [isScanning, setIsScanning] = useState(false);
-    const codeReaderRef = useRef(null);
+const ScanPage = () => {
     const { user } = useAuth();
-    const isProcessingRef = useRef(false); // Prevent duplicate scans
-    const lastScannedRef = useRef(null); // Track last scanned content
+    const [scanResult, setScanResult] = useState(null);
+    const [isSaving, setIsSaving] = useState(false);
 
-    // Hàm khởi động Camera và bắt đầu quét
-    const startCamera = async () => {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            setScanStatus("Lỗi: Trình duyệt không hỗ trợ truy cập camera.");
-            return;
-        }
-        
-        try {
-            setScanStatus("Đang khởi động camera...");
-            const codeReader = new BrowserMultiFormatReader();
-            codeReaderRef.current = codeReader;
-            
-            // Lấy danh sách camera có sẵn
-            const videoInputDevices = await codeReader.listVideoInputDevices();
-            
-            if (videoInputDevices.length === 0) {
-                setScanStatus("Không tìm thấy camera nào.");
-                return;
-            }
-            
-            // Ưu tiên camera sau (environment) nếu có
-            let selectedDeviceId = videoInputDevices[0].deviceId;
-            const backCamera = videoInputDevices.find(device => 
-                device.label.toLowerCase().includes('back') || 
-                device.label.toLowerCase().includes('rear') ||
-                device.label.toLowerCase().includes('environment')
-            );
-            
-            if (backCamera) {
-                selectedDeviceId = backCamera.deviceId;
-            }
-            
-            setScanStatus("Camera đã sẵn sàng. Đang chờ quét mã...");
-            setIsScanning(true);
-            
-            // Bắt đầu quét liên tục
-            await codeReader.decodeFromVideoDevice(
-                selectedDeviceId,
-                videoRef.current,
-                (result, error) => {
-                    if (result) {
-                        const scannedText = result.getText();
-                        
-                        // Chỉ xử lý nếu chưa đang xử lý và mã khác với lần quét trước
-                        if (!isProcessingRef.current && scannedText !== lastScannedRef.current) {
-                            isProcessingRef.current = true;
-                            lastScannedRef.current = scannedText;
-                            handleScanSuccess(scannedText);
-                        }
-                    }
-                    if (error && error.name !== 'NotFoundException') {
-                        console.error('Scan error:', error);
-                    }
-                }
-            );
-            
-        } catch (err) {
-            console.error('Camera error:', err);
-            if (err.name === 'NotAllowedError') {
-                setScanStatus("Bạn đã từ chối quyền truy cập camera. Vui lòng cấp quyền trong cài đặt trình duyệt.");
-            } else {
-                setScanStatus(`Lỗi truy cập camera: ${err.message}`);
-            }
-        }
-    };
+    // Use custom hooks
+    const { videoRef, status: cameraStatus, isReady: cameraReady, startCamera, stopCamera } = useCamera();
 
-    // Hàm dừng Camera
-    const stopCamera = () => {
-        if (codeReaderRef.current) {
-            codeReaderRef.current.reset();
-            codeReaderRef.current = null;
+    const {
+        isScanning,
+        scanStatus,
+        startScanning,
+        stopScanning,
+        resetScanner
+    } = useScanner({
+        onScanSuccess: handleScanSuccess,
+        onScanError: (error) => {
+            console.error('Scanner error:', error);
         }
-        setIsScanning(false);
-    };
+    });
 
-    // Khởi động camera khi component mount và dọn dẹp khi unmount
+    // Start camera and scanning when component mounts
     useEffect(() => {
-        startCamera();
+        const initialize = async () => {
+            const cameraStarted = await startCamera();
+            if (cameraStarted && videoRef.current) {
+                await startScanning(videoRef.current);
+            }
+        };
+
+        initialize();
+
+        // Cleanup on unmount
         return () => {
+            stopScanning();
             stopCamera();
         };
     }, []);
 
-    // Xử lý khi quét thành công
-    const handleScanSuccess = async (content) => {
-        stopCamera(); // Dừng camera ngay khi quét thành công
-        setScanStatus(`Đã quét thành công! Đang lưu vào database...`);
-
-        // Chuyển đổi sang MySQL datetime format (YYYY-MM-DD HH:MM:SS)
-        const now = new Date();
-        const mysqlTimestamp = now.toISOString().slice(0, 19).replace('T', ' ');
+    /**
+     * Handle successful scan
+     */
+    async function handleScanSuccess(content) {
+        // Stop scanning immediately after successful scan
+        stopScanning();
+        stopCamera();
+        setIsSaving(true);
 
         const scanData = {
             content,
-            user_id: user?.id || 1, // Lấy user_id từ AuthContext
-            timestamp: mysqlTimestamp
+            user_id: user?.id || 1,
+            timestamp: toMySQLDateTime(),
         };
 
         try {
-            // Gọi lớp dịch vụ để gửi dữ liệu lên Backend
-            const response = await ScanService.createScanRecord(scanData); 
-            
-            console.log('✓ Đã lưu scan vào database:', response.data);
-            
-            setScanResult({ 
-                success: true, 
-                data: { 
-                    scannedValue: content, 
+            const response = await ScanService.createScanRecord(scanData);
+
+            console.log('✓ Scan saved to database:', response.data);
+
+            setScanResult({
+                success: true,
+                type: STATUS_TYPES.SUCCESS,
+                data: {
+                    scannedValue: content,
                     scanId: response.data.id,
                     username: user?.username || 'Unknown',
-                    timestamp: scanData.timestamp
-                }, 
-                message: "✓ Đã lưu vào database thành công!" 
+                    timestamp: scanData.timestamp,
+                },
+                message: '✓ Đã lưu vào database thành công!',
             });
-            setScanStatus("Quét và lưu thành công!");
-
         } catch (error) {
-            console.error('❌ Lỗi khi lưu scan:', error);
-            console.error('❌ Chi tiết lỗi:', error.response?.data);
-            
-            const errorMsg = error.response?.data?.message || error.message;
-            const errorDetail = error.response?.data?.error || '';
-            
-            setScanResult({ 
-                success: false, 
-                data: { 
+            console.error('❌ Error saving scan:', error);
+
+            setScanResult({
+                success: false,
+                type: STATUS_TYPES.ERROR,
+                data: {
                     scannedValue: content,
-                    error: errorMsg,
-                    errorDetail: errorDetail,
+                    error: error.message || 'Unknown error',
+                    errorDetail: error.data?.error || '',
                     userId: user?.id || 'N/A',
-                    username: user?.username || 'N/A'
-                }, 
-                message: "Quét thành công nhưng không lưu được vào database!" 
+                    username: user?.username || 'N/A',
+                },
+                message: 'Quét thành công nhưng không lưu được vào database!',
             });
-            setScanStatus("Đã quét được mã nhưng lưu thất bại.");
+        } finally {
+            setIsSaving(false);
+        }
+    }
+
+    /**
+     * Handle scan again
+     */
+    const handleScanAgain = async () => {
+        setScanResult(null);
+        resetScanner();
+
+        const cameraStarted = await startCamera();
+        if (cameraStarted && videoRef.current) {
+            await startScanning(videoRef.current);
         }
     };
-    
-    // Hàm quét lại
-    const handleScanAgain = () => {
-        setScanResult(null);
-        isProcessingRef.current = false;
-        lastScannedRef.current = null;
-        startCamera(); 
-    };
-
 
     return (
-        <div className="p-4">
-            <h2 className="text-2xl font-bold mb-4">Trang Quét Mã Vạch/QR</h2>
+        <div className="container mx-auto px-4 py-6">
+            <Card
+                title="📱 Quét Mã Vạch/QR Code"
+                subtitle="Đưa camera vào vị trí quét mã"
+            >
+                {/* Video Preview */}
+                <div className="relative max-w-2xl mx-auto mb-6">
+                    <div className="relative border-4 border-gray-700 bg-black rounded-lg overflow-hidden">
+                        <video
+                            ref={videoRef}
+                            autoPlay
+                            playsInline
+                            className="w-full"
+                            style={{ maxHeight: '500px' }}
+                        />
 
-            <div className="relative max-w-xl mx-auto border-4 border-gray-700 bg-black">
-                {/* Video hiển thị luồng camera */}
-                <video ref={videoRef} autoPlay playsInline className="w-full"></video>
-
-                {/* Khung ngắm (Viewfinder) */}
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <div className="w-4/5 h-4/5 border-4 border-red-500 opacity-70 rounded-lg"></div>
-                </div>
-            </div>
-
-            <p className="mt-4 p-2 bg-gray-100 rounded text-center">
-                Trạng thái: <strong>{scanStatus}</strong>
-            </p>
-
-            {scanResult && (
-                <div className={`mt-4 p-4 rounded ${scanResult.success ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                    <p className="font-bold mb-2">🎯 Kết quả quét:</p>
-                    
-                    <div className="bg-white p-3 rounded border border-gray-300 mb-2">
-                        <p className="font-semibold text-gray-700">Nội dung QR/Barcode:</p>
-                        <p className="text-gray-900 break-all text-lg">{scanResult.data?.scannedValue}</p>
+                        {/* Scanning Frame Overlay */}
+                        {isScanning && !scanResult && (
+                            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                                <div className="w-4/5 h-4/5 border-4 border-red-500 opacity-70 rounded-lg animate-pulse"></div>
+                            </div>
+                        )}
                     </div>
-                    
-                    {scanResult.success && scanResult.data?.scanId && (
-                        <div className="bg-white p-3 rounded border border-gray-300 mb-2">
-                            <p className="text-sm text-gray-600">
-                                <strong>Scan ID:</strong> {scanResult.data.scanId}<br/>
-                                <strong>Người quét:</strong> {scanResult.data.username}<br/>
-                                <strong>Thời gian:</strong> {new Date(scanResult.data.timestamp).toLocaleString('vi-VN')}
-                            </p>
-                        </div>
-                    )}
-                    
-                    {scanResult.message && (
-                        <p className="text-sm font-semibold mb-2">{scanResult.message}</p>
-                    )}
-                    
-                    {!scanResult.success && scanResult.data?.error && (
-                        <div className="bg-red-50 p-3 rounded border border-red-300 mb-2">
-                            <p className="text-sm text-red-600 font-semibold">❌ Lỗi: {scanResult.data.error}</p>
-                            {scanResult.data?.errorDetail && (
-                                <p className="text-xs text-red-500 mt-1">Chi tiết: {scanResult.data.errorDetail}</p>
-                            )}
-                            <p className="text-xs text-gray-600 mt-2">
-                                User ID: {scanResult.data?.userId} | Username: {scanResult.data?.username}
-                            </p>
-                            <p className="text-xs text-gray-500 mt-1">
-                                💡 Kiểm tra: Backend đang chạy? Database đã có bảng users và scans?
-                            </p>
-                        </div>
-                    )}
-                    
-                    <button 
-                        onClick={handleScanAgain} 
-                        className="mt-2 bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded shadow"
-                    >
-                        🔄 Quét lại
-                    </button>
                 </div>
-            )}
+
+                {/* Status Display */}
+                <div className="mb-6">
+                    <div className="bg-gray-100 rounded-lg p-4 text-center">
+                        <p className="text-sm text-gray-600">
+                            <strong>Trạng thái Camera:</strong> {cameraStatus}
+                        </p>
+                        {scanStatus && (
+                            <p className="text-sm text-gray-600 mt-2">
+                                <strong>Trạng thái Quét:</strong> {scanStatus}
+                            </p>
+                        )}
+                        {isSaving && (
+                            <p className="text-sm text-blue-600 mt-2 font-semibold">
+                                ⏳ Đang lưu vào database...
+                            </p>
+                        )}
+                    </div>
+                </div>
+
+                {/* Scan Result */}
+                {scanResult && (
+                    <div className="space-y-4">
+                        <Alert
+                            type={scanResult.type}
+                            title={scanResult.success ? 'Quét thành công!' : 'Lỗi lưu dữ liệu'}
+                            message={scanResult.message}
+                        />
+
+                        {/* Scanned Content */}
+                        <Card className="bg-gray-50">
+                            <div className="space-y-3">
+                                <div>
+                                    <p className="text-sm font-semibold text-gray-700 mb-1">
+                                        📋 Nội dung QR/Barcode:
+                                    </p>
+                                    <p className="text-lg font-mono text-gray-900 break-all bg-white p-3 rounded border">
+                                        {scanResult.data?.scannedValue}
+                                    </p>
+                                </div>
+
+                                {/* Success Details */}
+                                {scanResult.success && scanResult.data?.scanId && (
+                                    <div className="bg-green-50 p-3 rounded border border-green-200">
+                                        <p className="text-sm text-green-800">
+                                            <strong>Scan ID:</strong> {scanResult.data.scanId}
+                                        </p>
+                                        <p className="text-sm text-green-800">
+                                            <strong>Người quét:</strong> {scanResult.data.username}
+                                        </p>
+                                        <p className="text-sm text-green-800">
+                                            <strong>Thời gian:</strong> {toVietnameseDateTime(scanResult.data.timestamp)}
+                                        </p>
+                                    </div>
+                                )}
+
+                                {/* Error Details */}
+                                {!scanResult.success && scanResult.data?.error && (
+                                    <div className="bg-red-50 p-3 rounded border border-red-200">
+                                        <p className="text-sm text-red-700 font-semibold">
+                                            ❌ Lỗi: {scanResult.data.error}
+                                        </p>
+                                        {scanResult.data?.errorDetail && (
+                                            <p className="text-xs text-red-600 mt-1">
+                                                Chi tiết: {scanResult.data.errorDetail}
+                                            </p>
+                                        )}
+                                        <p className="text-xs text-gray-600 mt-2">
+                                            User ID: {scanResult.data?.userId} | Username: {scanResult.data?.username}
+                                        </p>
+                                        <p className="text-xs text-gray-500 mt-1">
+                                            💡 Kiểm tra: Backend đang chạy? Database đã có bảng users và scans?
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
+                        </Card>
+
+                        {/* Scan Again Button */}
+                        <div className="flex justify-center">
+                            <Button
+                                onClick={handleScanAgain}
+                                variant="primary"
+                                size="lg"
+                            >
+                                🔄 Quét lại
+                            </Button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Instructions */}
+                {!scanResult && (
+                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-lg p-4">
+                        <h3 className="font-semibold text-blue-800 mb-2">💡 Hướng dẫn sử dụng:</h3>
+                        <ul className="text-sm text-blue-700 space-y-1 list-disc list-inside">
+                            <li>Cho phép truy cập camera khi trình duyệt yêu cầu</li>
+                            <li>Đưa mã QR/Barcode vào giữa khung hình đỏ</li>
+                            <li>Giữ camera ổn định để quét chính xác</li>
+                            <li>Hệ thống sẽ tự động lưu kết quả vào database</li>
+                        </ul>
+                    </div>
+                )}
+            </Card>
         </div>
     );
-}
+};
 
 export default ScanPage;

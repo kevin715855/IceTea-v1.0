@@ -28,8 +28,8 @@ CREATE TABLE IF NOT EXISTS scans (
 
 -- Thêm dữ liệu mẫu cho bảng users
 INSERT INTO users (username, password, role) VALUES 
-('admin', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'admin'), -- password: password
-('staff1', '$2a$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi', 'staff')  -- password: password
+('admin', '$2b$10$uK2bT8G9F4b1nQxW9Zp6u.3Q4eBZVtRfwB4jGzaz8AQ7EzxKJ0mMy', 'admin'), -- password: 123456
+('staff1', '$2b$10$uK2bT8G9F4b1nQxW9Zp6u.3Q4eBZVtRfwB4jGzaz8AQ7EzxKJ0mMy', 'staff')  -- password: 123456
 ON DUPLICATE KEY UPDATE username=username;
 
 -- Xem cấu trúc bảng

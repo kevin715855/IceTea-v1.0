@@ -1,72 +1,123 @@
-import axios from "axios";
+import httpClient from '../utils/httpClient';
 
-// ĐỊNH NGHĨA BASE URL
-// API_BASE_URL này phải trỏ đến endpoint xử lý các bản ghi quét (ví dụ: /api/scans) 
-// trên máy chủ Backend của bạn (ví dụ: đang chạy ở cổng 5000)
-// Trong dự án thực tế, giá trị này nên được lưu trong file .env (biến môi trường)
-const API_BASE_URL = "http://localhost:5000/api/scans"; 
-
-// TẠO INSTANCE AXIOS
-const http = axios.create({
-  baseURL: API_BASE_URL,
-  headers: {
-    "Content-Type": "application/json",
-  },
-});
-
-// Interceptor để tự động thêm token vào mỗi request
-http.interceptors.request.use(
-  (config) => {
-    const user = JSON.parse(localStorage.getItem('user'));
-    if (user && user.token) {
-      config.headers.Authorization = `Bearer ${user.token}`;
-    }
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
+/**
+ * Scan Service
+ * Handles all scan-related API calls
+ */
+class ScanService {
+  /**
+   * Create a new scan record
+   * @param {Object} data - Scan data (content, user_id, timestamp, shift_id)
+   * @returns {Promise} Response with created scan record
+   */
+  async createScanRecord(data) {
+    return httpClient.post('/scans', data);
   }
-);
 
-/**
- * @name createScanRecord
- * @description Gửi dữ liệu mã vạch/QR đã quét đến Backend để xác thực và lưu vào DB.
- * @param {object} data - Chứa nội dung mã (content), user, thời gian, và id ca làm việc (shift_id).
- * @returns {Promise} Trả về Promise của Axios chứa phản hồi từ server.
- */
-const createScanRecord = (data) => {
-  // Phương thức POST được sử dụng để thêm mới dữ liệu (Tạo bản ghi)
-  return http.post("/", data); 
-};
+  /**
+   * Get all scan records
+   * @returns {Promise} Response with array of scan records
+   */
+  async getAllScans() {
+    return httpClient.get('/scans');
+  }
 
-/**
- * @name getAllScans
- * @description Lấy danh sách tất cả các bản ghi quét (dùng cho giao diện Admin/Staff).
- * @returns {Promise} Trả về danh sách bản ghi scans.
- */
-const getAllScans = () => {
-  // Phương thức GET được sử dụng để truy vấn dữ liệu
-  return http.get("/");
-};
+  /**
+   * Get scan record by ID
+   * @param {number} id - Scan record ID
+   * @returns {Promise} Response with scan record details
+   */
+  async getScanById(id) {
+    return httpClient.get(`/scans/${id}`);
+  }
 
-/**
- * @name getScanById
- * @description Lấy thông tin chi tiết của một bản ghi scan dựa trên ID.
- * @param {string} id - ID của bản ghi.
- * @returns {Promise} Trả về chi tiết bản ghi.
- */
-const getScanById = (id) => {
-  // Cú pháp đường dẫn: /api/scans/:id
-  return http.get(`/${id}`);
-};
+  /**
+   * Get scans for current authenticated user
+   * @returns {Promise} Response with user's scan records
+   */
+  async getMyScanRecords() {
+    return httpClient.get('/scans/my');
+  }
 
-// ... Các hàm khác (ví dụ: updateScan, deleteScan, findByShift)
+  /**
+   * Update scan record
+   * @param {number} id - Scan record ID
+   * @param {Object} data - Updated scan data
+   * @returns {Promise} Response with updated scan record
+   */
+  async updateScanRecord(id, data) {
+    return httpClient.put(`/scans/${id}`, data);
+  }
 
-const ScanService = {
-  createScanRecord,
-  getAllScans,
-  getScanById,
-  // Thêm các hàm CRUD khác nếu cần cho Admin
-};
+  /**
+   * Delete scan record
+   * @param {number} id - Scan record ID
+   * @returns {Promise} Response confirming deletion
+   */
+  async deleteScanRecord(id) {
+    return httpClient.delete(`/scans/${id}`);
+  }
 
-export default ScanService;
+  /**
+   * Get scans by user ID
+   * @param {number} userId - User ID
+   * @returns {Promise} Response with user's scan records
+   */
+  async getScansByUserId(userId) {
+    return httpClient.get(`/scans/user/${userId}`);
+  }
+
+  /**
+   * Get scans within date range
+   * @param {string} startDate - Start date (YYYY-MM-DD)
+   * @param {string} endDate - End date (YYYY-MM-DD)
+   * @returns {Promise} Response with filtered scan records
+   */
+  async getScansByDateRange(startDate, endDate) {
+    return httpClient.get('/scans/date-range', {
+      params: { startDate, endDate }
+    });
+  }
+
+  /**
+   * Get scans by shift ID
+   * @param {number} shiftId - Shift ID
+   * @returns {Promise} Response with shift's scan records
+   */
+  async getScansByShift(shiftId) {
+    return httpClient.get(`/scans/shift/${shiftId}`);
+  }
+
+  /**
+   * Search scans by content
+   * @param {string} query - Search query
+   * @returns {Promise} Response with matching scan records
+   */
+  async searchScans(query) {
+    return httpClient.get('/scans/search', {
+      params: { q: query }
+    });
+  }
+
+  /**
+   * Get scan statistics
+   * @returns {Promise} Response with scan statistics
+   */
+  async getScanStats() {
+    return httpClient.get('/scans/stats');
+  }
+
+  /**
+   * Export scans to CSV
+   * @param {Object} filters - Optional filters (startDate, endDate, userId)
+   * @returns {Promise} Response with CSV data
+   */
+  async exportScansToCSV(filters = {}) {
+    return httpClient.get('/scans/export/csv', {
+      params: filters,
+      responseType: 'blob'
+    });
+  }
+}
+
+export default new ScanService();

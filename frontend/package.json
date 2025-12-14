@@ -1,28 +1,42 @@
 {
-  "dependencies": {
-    "@zxing/library": "^0.21.3",
-    "axios": "^1.13.2",
-    "react-router-dom": "^7.10.1"
-  },
-  "devDependencies": {
-    "@vitejs/plugin-react": "^5.1.2",
-    "autoprefixer": "^10.4.22",
-    "postcss": "^8.5.6",
-    "tailwindcss": "^3.4.17",
-    "vite": "^7.2.7"
-  },
-  "name": "frontend",
+  "name": "icetea-scanner-frontend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "IceTea Scanner - PWA QR/Barcode Scanner Application",
+  "type": "module",
+  "private": true,
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "clean": "rimraf dist"
   },
-  "keywords": [],
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^6.20.0",
+    "@zxing/library": "^0.21.3",
+    "axios": "^1.6.2",
+    "prop-types": "^15.8.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.2.1",
+    "vite": "^5.0.8",
+    "autoprefixer": "^10.4.16",
+    "postcss": "^8.4.32",
+    "tailwindcss": "^3.4.0",
+    "eslint": "^8.55.0",
+    "eslint-plugin-react": "^7.33.2",
+    "eslint-plugin-react-hooks": "^4.6.0"
+  },
   "author": "",
   "license": "ISC",
-  "type": "commonjs"
+  "keywords": [
+    "scanner",
+    "qr-code",
+    "barcode",
+    "pwa",
+    "react",
+    "vite"
+  ]
 }

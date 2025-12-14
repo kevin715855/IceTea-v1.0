@@ -1,23 +1,29 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import axios from 'axios';
+import ScanService from '../services/scan.service';
+import { Card, Table, Button, Loading, Alert, Input } from '../components/common';
+import { toVietnameseDateTime } from '../utils/dateUtils';
+import { STATUS_TYPES } from '../constants';
 
-function StaffDashboard() {
+const StaffDashboard = () => {
     const { user } = useAuth();
     const [myScans, setMyScans] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
     const [editingId, setEditingId] = useState(null);
     const [editContent, setEditContent] = useState('');
 
+    // Fetch user's scans
     const fetchMyScans = async () => {
+        setLoading(true);
+        setError(null);
+
         try {
-            const token = user?.token;
-            const response = await axios.get('http://localhost:5000/api/scans/my', {
-                headers: { Authorization: `Bearer ${token}` }
-            });
+            const response = await ScanService.getMyScanRecords();
             setMyScans(response.data);
-        } catch (error) {
-            console.error("Error fetching my scans:", error);
+        } catch (err) {
+            console.error('Error fetching my scans:', err);
+            setError(err.message || 'Lỗi tải dữ liệu');
         } finally {
             setLoading(false);
         }
@@ -27,6 +33,7 @@ function StaffDashboard() {
         fetchMyScans();
     }, []);
 
+    // Edit handlers
     const handleEdit = (scan) => {
         setEditingId(scan.id);
         setEditContent(scan.content);
@@ -34,17 +41,13 @@ function StaffDashboard() {
 
     const handleUpdate = async (scanId) => {
         try {
-            const token = user?.token;
-            await axios.put(
-                `http://localhost:5000/api/scans/${scanId}`,
-                { content: editContent },
-                { headers: { Authorization: `Bearer ${token}` } }
-            );
+            await ScanService.updateScanRecord(scanId, { content: editContent });
             alert('Cập nhật scan thành công!');
             setEditingId(null);
-            fetchMyScans();
-        } catch (error) {
-            alert(error.response?.data?.message || 'Lỗi cập nhật scan');
+            setEditContent('');
+            await fetchMyScans();
+        } catch (err) {
+            alert(err.message || 'Lỗi cập nhật scan');
         }
     };
 
@@ -53,98 +56,162 @@ function StaffDashboard() {
         setEditContent('');
     };
 
+    // Table columns
+    const columns = [
+        {
+            header: 'ID',
+            accessor: 'id',
+            width: '60px',
+        },
+        {
+            header: 'Nội dung',
+            render: (scan) => (
+                editingId === scan.id ? (
+                    <input
+                        type="text"
+                        value={editContent}
+                        onChange={(e) => setEditContent(e.target.value)}
+                        className="border rounded px-2 py-1 w-full focus:outline-none focus:border-blue-500"
+                        autoFocus
+                    />
+                ) : (
+                    <span className="font-mono text-sm">{scan.content}</span>
+                )
+            ),
+        },
+        {
+            header: 'Thời gian quét',
+            render: (scan) => (
+                <span className="text-sm">{toVietnameseDateTime(scan.timestamp)}</span>
+            ),
+        },
+        {
+            header: 'Thao tác',
+            render: (scan) => (
+                editingId === scan.id ? (
+                    <div className="flex space-x-2">
+                        <Button
+                            size="sm"
+                            variant="success"
+                            onClick={() => handleUpdate(scan.id)}
+                        >
+                            ✓ Lưu
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={handleCancelEdit}
+                        >
+                            ✗ Hủy
+                        </Button>
+                    </div>
+                ) : (
+                    <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => handleEdit(scan)}
+                    >
+                        ✏️ Sửa
+                    </Button>
+                )
+            ),
+            width: '150px',
+        },
+    ];
+
     if (loading) {
-        return <div className="p-4">Đang tải dữ liệu...</div>;
+        return <Loading message="Đang tải dữ liệu..." />;
     }
 
     return (
-        <div className="container mx-auto p-4">
-            <div className="bg-white rounded-lg shadow-md p-6 mb-6">
-                <h1 className="text-3xl font-bold text-gray-800">📋 Bản ghi của tôi</h1>
-                <p className="text-gray-600 mt-2">
-                    Xin chào, {user?.username}! Bạn có {myScans.length} bản ghi quét.
-                </p>
-            </div>
+        <div className="container mx-auto px-4 py-6">
+            {/* Header */}
+            <Card className="mb-6">
+                <div className="flex items-center justify-between">
+                    <div>
+                        <h1 className="text-3xl font-bold text-gray-800">
+                            📋 Bản ghi của tôi
+                        </h1>
+                        <p className="text-gray-600 mt-2">
+                            Xin chào, <span className="font-semibold">{user?.username}</span>!
+                            Bạn có <span className="font-bold text-blue-600">{myScans.length}</span> bản ghi quét.
+                        </p>
+                    </div>
+                    <button
+                        onClick={fetchMyScans}
+                        className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded flex items-center space-x-2 transition-colors"
+                        title="Làm mới dữ liệu"
+                    >
+                        <span>🔄</span>
+                        <span>Làm mới</span>
+                    </button>
+                </div>
+            </Card>
 
-            <div className="bg-white rounded-lg shadow-md p-6">
+            {/* Error Alert */}
+            {error && (
+                <Alert
+                    type={STATUS_TYPES.ERROR}
+                    message={error}
+                    className="mb-6"
+                    onClose={() => setError(null)}
+                />
+            )}
+
+            {/* Scans Table */}
+            <Card>
                 {myScans.length === 0 ? (
-                    <div className="text-center text-gray-500 py-8">
-                        <p>Bạn chưa có bản ghi quét nào.</p>
-                        <p className="mt-2">Hãy quét QR/Barcode để tạo bản ghi mới!</p>
+                    <div className="text-center py-12">
+                        <div className="text-gray-400 text-6xl mb-4">📱</div>
+                        <p className="text-xl text-gray-600 mb-2">
+                            Bạn chưa có bản ghi quét nào
+                        </p>
+                        <p className="text-gray-500 mb-6">
+                            Hãy quét QR/Barcode để tạo bản ghi mới!
+                        </p>
+                        <Button
+                            variant="primary"
+                            onClick={() => window.location.href = '/scan'}
+                        >
+                            📱 Đi tới trang quét
+                        </Button>
                     </div>
                 ) : (
-                    <div className="overflow-x-auto">
-                        <table className="min-w-full">
-                            <thead className="bg-gray-100">
-                                <tr>
-                                    <th className="px-4 py-2 text-left">ID</th>
-                                    <th className="px-4 py-2 text-left">Nội dung</th>
-                                    <th className="px-4 py-2 text-left">Thời gian quét</th>
-                                    <th className="px-4 py-2 text-left">Thao tác</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {myScans.map((scan) => (
-                                    <tr key={scan.id} className="border-b hover:bg-gray-50">
-                                        <td className="px-4 py-2">{scan.id}</td>
-                                        <td className="px-4 py-2">
-                                            {editingId === scan.id ? (
-                                                <input
-                                                    type="text"
-                                                    value={editContent}
-                                                    onChange={(e) => setEditContent(e.target.value)}
-                                                    className="border rounded px-2 py-1 w-full"
-                                                />
-                                            ) : (
-                                                <span className="font-mono text-sm">{scan.content}</span>
-                                            )}
-                                        </td>
-                                        <td className="px-4 py-2 text-sm">
-                                            {new Date(scan.timestamp).toLocaleString('vi-VN')}
-                                        </td>
-                                        <td className="px-4 py-2">
-                                            {editingId === scan.id ? (
-                                                <div className="flex space-x-2">
-                                                    <button
-                                                        onClick={() => handleUpdate(scan.id)}
-                                                        className="bg-green-500 hover:bg-green-600 text-white px-3 py-1 rounded text-sm"
-                                                    >
-                                                        ✓ Lưu
-                                                    </button>
-                                                    <button
-                                                        onClick={handleCancelEdit}
-                                                        className="bg-gray-300 hover:bg-gray-400 px-3 py-1 rounded text-sm"
-                                                    >
-                                                        ✗ Hủy
-                                                    </button>
-                                                </div>
-                                            ) : (
-                                                <button
-                                                    onClick={() => handleEdit(scan)}
-                                                    className="bg-blue-500 hover:bg-blue-600 text-white px-3 py-1 rounded text-sm"
-                                                >
-                                                    ✏️ Sửa
-                                                </button>
-                                            )}
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
+                    <Table
+                        columns={columns}
+                        data={myScans}
+                        loading={false}
+                        emptyMessage="Không có bản ghi nào"
+                    />
                 )}
-            </div>
+            </Card>
 
-            <div className="mt-6 bg-blue-50 border border-blue-200 rounded-lg p-4">
-                <h3 className="font-semibold text-blue-800 mb-2">💡 Ghi chú:</h3>
-                <ul className="text-sm text-blue-700 space-y-1">
-                    <li>• Bạn chỉ có thể xem và chỉnh sửa các bản ghi quét của mình</li>
-                    <li>• Để tạo bản ghi mới, hãy sử dụng chức năng quét QR/Barcode</li>
-                    <li>• Thời gian quét được ghi nhận tự động khi bạn quét mã</li>
+            {/* Instructions */}
+            <Card className="mt-6 bg-blue-50 border-blue-200">
+                <h3 className="font-semibold text-blue-800 mb-3 text-lg">
+                    💡 Ghi chú:
+                </h3>
+                <ul className="text-sm text-blue-700 space-y-2">
+                    <li className="flex items-start">
+                        <span className="mr-2">•</span>
+                        <span>Bạn chỉ có thể xem và chỉnh sửa các bản ghi quét của mình</span>
+                    </li>
+                    <li className="flex items-start">
+                        <span className="mr-2">•</span>
+                        <span>Để tạo bản ghi mới, hãy sử dụng chức năng quét QR/Barcode</span>
+                    </li>
+                    <li className="flex items-start">
+                        <span className="mr-2">•</span>
+                        <span>Thời gian quét được ghi nhận tự động khi bạn quét mã</span>
+                    </li>
+                    <li className="flex items-start">
+                        <span className="mr-2">•</span>
+                        <span>Nhấn nút "Sửa" để chỉnh sửa nội dung đã quét</span>
+                    </li>
                 </ul>
-            </div>
+            </Card>
         </div>
     );
-}
+};
 
 export default StaffDashboard;

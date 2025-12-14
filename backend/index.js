@@ -1,343 +1,266 @@
 const express = require("express");
 const mysql = require("mysql2");
 const cors = require("cors");
-const { authMiddleware, adminOnly, ownerOrAdmin } = require("./middleware/auth");
+const bcrypt = require("bcrypt");
+const { authMiddleware, adminOnly } = require("./middleware/auth");
 const app = express();
 
-const PORT = 5000;
-
-// Cấu hình CORS để cho phép React (chạy trên port khác) truy cập 
-app.use(cors({ origin: ["http://localhost:5173", "http://localhost:3000"] })); 
-app.use(express.json()); 
-
+app.use(cors({ origin: ["http://localhost:5173", "http://localhost:3000"] }));
+app.use(express.json());
 
 const db = mysql.createConnection({
-    host: "localhost", // Thay đổi nếu dùng Docker hoặc server khác
+    host: "localhost",
     user: "root",
-    password: "Dunglamkh0n!nh", 
+    password: "123456",
     database: "myapp",
 });
 
 db.connect(err => {
-    if (err) {
-        // Lỗi này cần được xử lý cẩn thận trong môi trường sản xuất
-        console.error("Lỗi Kết Nối MySQL:", err.stack);
-        return;
-    }
-    console.log("Đã Kết Nối MySQL với ID:", db.threadId);
+    if (err) console.error("MySQL Error:", err.message);
+    else console.log("✅ MySQL Connected, ID:", db.threadId);
 });
 
-// 2. Định nghĩa API Endpoint cho Scans
-// Endpoint: POST /api/scans (Để tạo bản ghi quét mới)
-app.post("/api/scans", (req, res) => {
-    const { content, user_id, timestamp } = req.body;
+const query = (sql, params) => new Promise((res, rej) =>
+    db.query(sql, params, (err, result) => err ? rej(err) : res(result))
+);
 
-    console.log('📥 Nhận request scan:', { content, user_id, timestamp });
+const hashPassword = (plain) => bcrypt.hash(plain, 10);
 
-    // Validation
-    if (!content || !user_id || !timestamp) {
-        return res.status(400).json({ 
-            message: "Thiếu thông tin bắt buộc (content, user_id, timestamp)" 
+// POST /api/auth/login - Login with username/password
+app.post("/api/auth/login", async (req, res) => {
+    try {
+        const { username, password } = req.body;
+        if (!username || !password) {
+            return res.status(400).json({ message: "Missing username or password" });
+        }
+
+        const users = await query("SELECT id, username, password, role FROM users WHERE username = ?", [username]);
+        if (!users.length) {
+            return res.status(401).json({ message: "Invalid credentials" });
+        }
+
+        const user = users[0];
+        const valid = await bcrypt.compare(password, user.password);
+        if (!valid) {
+            return res.status(401).json({ message: "Invalid credentials" });
+        }
+
+        const token = `${user.role}_jwt_token_${Date.now()}`;
+        res.json({
+            id: user.id,
+            username: user.username,
+            role: user.role,
+            token
         });
+    } catch (err) {
+        console.error("❌ Login error:", err.message);
+        res.status(500).json({ error: "Login failed" });
     }
+});
 
-    // Kiểm tra user có tồn tại không
-    const checkUserSql = "SELECT id FROM users WHERE id = ?";
-    db.query(checkUserSql, [user_id], (err, userResult) => {
-        if (err) {
-            console.error("❌ Lỗi kiểm tra user:", err);
-            return res.status(500).json({ 
-                message: "Lỗi kiểm tra user.",
-                error: err.message 
-            });
+// Helper: Check user exists, create if not
+const ensureUser = async (userId) => {
+    const users = await query("SELECT id FROM users WHERE id = ?", [userId]);
+    if (!users.length) {
+        const hashed = await hashPassword("123456");
+        await query(
+            "INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)",
+            [userId, `user_${userId}`, hashed, 'staff']
+        );
+    }
+};
+
+// POST /api/scans
+app.post("/api/scans", async (req, res) => {
+    try {
+        const { content, user_id, timestamp } = req.body;
+        if (!content || !user_id || !timestamp) {
+            return res.status(400).json({ message: "Missing required fields" });
         }
 
-        // Nếu user không tồn tại, tạo user mặc định
-        if (userResult.length === 0) {
-            console.log('⚠️ User không tồn tại, tạo user mặc định với ID:', user_id);
-            const createUserSql = "INSERT INTO users (id, username, password, role) VALUES (?, ?, ?, ?)";
-            db.query(createUserSql, [user_id, `user_${user_id}`, 'default', 'staff'], (err) => {
-                if (err) {
-                    console.error("❌ Lỗi tạo user:", err);
-                    // Tiếp tục thử insert scan với user_id = 1 (admin)
-                    insertScan(1);
-                    return;
-                }
-                insertScan(user_id);
-            });
-        } else {
-            insertScan(user_id);
-        }
-    });
+        await ensureUser(user_id);
+        const result = await query(
+            "INSERT INTO scans (content, user_id, timestamp) VALUES (?, ?, ?)",
+            [content, user_id, timestamp]
+        );
 
-    function insertScan(userId) {
-        const sql = "INSERT INTO scans (content, user_id, timestamp) VALUES (?, ?, ?)";
-        db.query(sql, [content, userId, timestamp], (err, result) => {
-            if (err) {
-                console.error("❌ Lỗi khi thêm bản ghi scan:", err);
-                console.error("Chi tiết:", err.sqlMessage);
-                return res.status(500).json({ 
-                    message: "Lỗi server khi lưu dữ liệu.", 
-                    error: err.sqlMessage || err.message,
-                    code: err.code
-                });
-            }
-            
-            console.log(`✅ Đã lưu scan ID: ${result.insertId}, Content: ${content}, User: ${userId}`);
-            
-            res.status(201).json({ 
-                message: "Bản ghi quét đã được tạo thành công", 
-                id: result.insertId,
-                scanContent: content,
-                timestamp: timestamp
-            });
+        console.log(`✅ Scan saved: ID ${result.insertId}, User ${user_id}`);
+        res.status(201).json({
+            message: "Scan created successfully",
+            id: result.insertId,
+            scanContent: content,
+            timestamp
         });
+    } catch (err) {
+        console.error("❌ Error:", err.message);
+        res.status(500).json({ error: err.message });
     }
 });
 
-// ==================== ADMIN APIs ====================
-
-// GET /api/admin/scans - Lấy tất cả scans (Admin only)
-app.get("/api/admin/scans", authMiddleware, adminOnly, (req, res) => {
-    const sql = `
-        SELECT 
-            s.id,
-            s.content,
-            s.user_id,
-            u.username,
-            u.role,
-            s.timestamp,
-            s.created_at
-        FROM scans s
-        LEFT JOIN users u ON s.user_id = u.id
-        ORDER BY s.timestamp DESC
-    `;
-    
-    db.query(sql, (err, result) => {
-        if (err) {
-            console.error("Lỗi truy vấn dữ liệu:", err);
-            return res.status(500).json({ error: "Lỗi truy vấn dữ liệu" });
-        }
-        res.json(result);
-    });
-});
-
-// GET /api/admin/users - Lấy tất cả users (Admin only)
-app.get("/api/admin/users", authMiddleware, adminOnly, (req, res) => {
-    const sql = "SELECT id, username, role, created_at FROM users ORDER BY created_at DESC";
-    
-    db.query(sql, (err, result) => {
-        if (err) {
-            console.error("Lỗi truy vấn users:", err);
-            return res.status(500).json({ error: "Lỗi truy vấn users" });
-        }
-        res.json(result);
-    });
-});
-
-// POST /api/admin/users - Tạo user mới (Admin only)
-app.post("/api/admin/users", authMiddleware, adminOnly, (req, res) => {
-    const { username, password, role } = req.body;
-    
-    if (!username || !password || !role) {
-        return res.status(400).json({ message: "Thiếu thông tin bắt buộc" });
+// GET /api/admin/scans - Admin only
+app.get("/api/admin/scans", authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const scans = await query(`
+      SELECT s.id, s.content, s.user_id, u.username, s.timestamp, s.created_at
+      FROM scans s LEFT JOIN users u ON s.user_id = u.id
+      ORDER BY s.timestamp DESC
+    `);
+        res.json(scans);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
     }
-    
-    // Trong production, hash password với bcrypt
-    const sql = "INSERT INTO users (username, password, role) VALUES (?, ?, ?)";
-    
-    db.query(sql, [username, password, role], (err, result) => {
-        if (err) {
-            console.error("Lỗi tạo user:", err);
-            if (err.code === 'ER_DUP_ENTRY') {
-                return res.status(400).json({ message: "Username đã tồn tại" });
-            }
-            return res.status(500).json({ error: "Lỗi tạo user" });
+});
+
+// GET /api/admin/users - Admin only
+app.get("/api/admin/users", authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const users = await query(
+            "SELECT id, username, role, created_at FROM users ORDER BY created_at DESC"
+        );
+        res.json(users);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// POST /api/admin/users - Admin only
+app.post("/api/admin/users", authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const { username, password, role } = req.body;
+        if (!username || !password || !role) {
+            return res.status(400).json({ message: "Missing required fields" });
         }
-        
-        res.status(201).json({ 
-            message: "Tạo user thành công",
+
+        const hashed = await hashPassword(password);
+        const result = await query(
+            "INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
+            [username, hashed, role]
+        );
+
+        res.status(201).json({
+            message: "User created successfully",
             userId: result.insertId,
             username
         });
-    });
-});
-
-// PUT /api/admin/users/:id - Cập nhật user (Admin only)
-app.put("/api/admin/users/:id", authMiddleware, adminOnly, (req, res) => {
-    const userId = req.params.id;
-    const { username, role } = req.body;
-    
-    const sql = "UPDATE users SET username = ?, role = ? WHERE id = ?";
-    
-    db.query(sql, [username, role, userId], (err, result) => {
-        if (err) {
-            console.error("Lỗi cập nhật user:", err);
-            return res.status(500).json({ error: "Lỗi cập nhật user" });
+    } catch (err) {
+        if (err.code === 'ER_DUP_ENTRY') {
+            return res.status(400).json({ message: "Username already exists" });
         }
-        
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ message: "User không tồn tại" });
-        }
-        
-        res.json({ message: "Cập nhật user thành công" });
-    });
-});
-
-// DELETE /api/admin/users/:id - Xóa user (Admin only)
-app.delete("/api/admin/users/:id", authMiddleware, adminOnly, (req, res) => {
-    const userId = req.params.id;
-    
-    if (userId == 1) {
-        return res.status(400).json({ message: "Không thể xóa admin chính" });
+        res.status(500).json({ error: err.message });
     }
-    
-    const sql = "DELETE FROM users WHERE id = ?";
-    
-    db.query(sql, [userId], (err, result) => {
-        if (err) {
-            console.error("Lỗi xóa user:", err);
-            return res.status(500).json({ error: "Lỗi xóa user" });
-        }
-        
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ message: "User không tồn tại" });
-        }
-        
-        res.json({ message: "Xóa user thành công" });
-    });
 });
 
-// DELETE /api/admin/scans/:id - Xóa scan (Admin only)
-app.delete("/api/admin/scans/:id", authMiddleware, adminOnly, (req, res) => {
-    const scanId = req.params.id;
-    
-    const sql = "DELETE FROM scans WHERE id = ?";
-    
-    db.query(sql, [scanId], (err, result) => {
-        if (err) {
-            console.error("Lỗi xóa scan:", err);
-            return res.status(500).json({ error: "Lỗi xóa scan" });
+// PUT /api/admin/users/:id - Admin only
+app.put("/api/admin/users/:id", authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const { username, role, password } = req.body;
+        const fields = [];
+        const params = [];
+        if (username) {
+            fields.push("username = ?");
+            params.push(username);
         }
-        
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ message: "Scan không tồn tại" });
+        if (role) {
+            fields.push("role = ?");
+            params.push(role);
         }
-        
-        res.json({ message: "Xóa scan thành công" });
-    });
+        if (password) {
+            fields.push("password = ?");
+            params.push(await hashPassword(password));
+        }
+        if (!fields.length) return res.status(400).json({ message: "No changes" });
+        params.push(req.params.id);
+
+        const result = await query(`UPDATE users SET ${fields.join(", ")} WHERE id = ?`, params);
+
+        if (!result.affectedRows) {
+            return res.status(404).json({ message: "User not found" });
+        }
+
+        res.json({ message: "User updated successfully" });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
-// ==================== STAFF APIs ====================
-
-// GET /api/scans/my - Lấy scans của user hiện tại
-app.get("/api/scans/my", authMiddleware, (req, res) => {
-    const sql = `
-        SELECT 
-            s.id,
-            s.content,
-            s.user_id,
-            s.timestamp,
-            s.created_at
-        FROM scans s
-        WHERE s.user_id = ?
-        ORDER BY s.timestamp DESC
-    `;
-    
-    db.query(sql, [req.user.id], (err, result) => {
-        if (err) {
-            console.error("Lỗi truy vấn scans:", err);
-            return res.status(500).json({ error: "Lỗi truy vấn dữ liệu" });
+// DELETE /api/admin/users/:id - Admin only
+app.delete("/api/admin/users/:id", authMiddleware, adminOnly, async (req, res) => {
+    try {
+        if (req.params.id == 1) {
+            return res.status(400).json({ message: "Cannot delete admin user" });
         }
-        res.json(result);
-    });
+
+        const result = await query("DELETE FROM users WHERE id = ?", [req.params.id]);
+        if (!result.affectedRows) {
+            return res.status(404).json({ message: "User not found" });
+        }
+
+        res.json({ message: "User deleted successfully" });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
-// PUT /api/scans/:id - Cập nhật scan (Owner hoặc Admin)
-app.put("/api/scans/:id", authMiddleware, (req, res) => {
-    const scanId = req.params.id;
-    const { content } = req.body;
-    
-    // Kiểm tra quyền sở hữu
-    const checkSql = "SELECT user_id FROM scans WHERE id = ?";
-    
-    db.query(checkSql, [scanId], (err, result) => {
-        if (err) {
-            return res.status(500).json({ error: "Lỗi kiểm tra quyền" });
+// DELETE /api/admin/scans/:id - Admin only
+app.delete("/api/admin/scans/:id", authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const result = await query("DELETE FROM scans WHERE id = ?", [req.params.id]);
+        if (!result.affectedRows) {
+            return res.status(404).json({ message: "Scan not found" });
         }
-        
-        if (result.length === 0) {
-            return res.status(404).json({ message: "Scan không tồn tại" });
-        }
-        
-        const scanUserId = result[0].user_id;
-        
-        // Chỉ owner hoặc admin mới được sửa
-        if (req.user.role !== 'admin' && req.user.id !== scanUserId) {
-            return res.status(403).json({ message: "Không có quyền chỉnh sửa scan này" });
-        }
-        
-        // Cập nhật
-        const updateSql = "UPDATE scans SET content = ? WHERE id = ?";
-        
-        db.query(updateSql, [content, scanId], (err) => {
-            if (err) {
-                console.error("Lỗi cập nhật scan:", err);
-                return res.status(500).json({ error: "Lỗi cập nhật scan" });
-            }
-            
-            res.json({ message: "Cập nhật scan thành công" });
-        });
-    });
+
+        res.json({ message: "Scan deleted successfully" });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
-// GET /api/stats - Thống kê (Admin only)
-app.get("/api/admin/stats", authMiddleware, adminOnly, (req, res) => {
-    const queries = {
-        totalScans: "SELECT COUNT(*) as count FROM scans",
-        totalUsers: "SELECT COUNT(*) as count FROM users",
-        scansByUser: `
-            SELECT u.username, COUNT(s.id) as scan_count 
-            FROM users u 
-            LEFT JOIN scans s ON u.id = s.user_id 
-            GROUP BY u.id, u.username
-            ORDER BY scan_count DESC
-        `,
-        recentScans: `
-            SELECT s.*, u.username 
-            FROM scans s 
-            LEFT JOIN users u ON s.user_id = u.id 
-            ORDER BY s.created_at DESC 
-            LIMIT 10
-        `
-    };
-    
-    const stats = {};
-    let completed = 0;
-    
-    Object.keys(queries).forEach(key => {
-        db.query(queries[key], (err, result) => {
-            if (!err) {
-                stats[key] = result;
-            }
-            completed++;
-            
-            if (completed === Object.keys(queries).length) {
-                res.json(stats);
-            }
-        });
-    });
+// GET /api/scans/my - User's scans
+app.get("/api/scans/my", authMiddleware, async (req, res) => {
+    try {
+        const scans = await query(
+            "SELECT id, content, user_id, timestamp, created_at FROM scans WHERE user_id = ? ORDER BY timestamp DESC",
+            [req.user.id]
+        );
+        res.json(scans);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
-// 3. Khởi động Server
-app.listen(PORT, () => {
-    console.log(`Máy chủ Backend đang chạy trên cổng ${PORT}`);
+// PUT /api/scans/:id - Update own scan
+app.put("/api/scans/:id", authMiddleware, async (req, res) => {
+    try {
+        const scan = await query("SELECT user_id FROM scans WHERE id = ?", [req.params.id]);
+        if (!scan.length) return res.status(404).json({ message: "Scan not found" });
+
+        if (req.user.role !== 'admin' && req.user.id !== scan[0].user_id) {
+            return res.status(403).json({ message: "Unauthorized" });
+        }
+
+        await query("UPDATE scans SET content = ? WHERE id = ?", [req.body.content, req.params.id]);
+        res.json({ message: "Scan updated successfully" });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
-// Lưu ý: Cần thêm logic để tạo bảng 'scans' trong MySQL nếu chưa có.
-// CREATE TABLE scans (
-//     id INT AUTO_INCREMENT PRIMARY KEY,
-//     content VARCHAR(255),
-//     user_id INT,
-//     timestamp DATETIME
-// );
+// GET /api/admin/stats - Stats only
+app.get("/api/admin/stats", authMiddleware, adminOnly, async (req, res) => {
+    try {
+        const [totalScans] = await query("SELECT COUNT(*) as count FROM scans");
+        const [totalUsers] = await query("SELECT COUNT(*) as count FROM users");
+        const scansByUser = await query(
+            "SELECT u.username, COUNT(s.id) as scan_count FROM users u LEFT JOIN scans s ON u.id = s.user_id GROUP BY u.id ORDER BY scan_count DESC"
+        );
+        const recentScans = await query(
+            "SELECT s.*, u.username FROM scans s LEFT JOIN users u ON s.user_id = u.id ORDER BY s.created_at DESC LIMIT 10"
+        );
+
+        res.json({ totalScans: totalScans.count, totalUsers: totalUsers.count, scansByUser, recentScans });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.listen(5000, () => console.log("🚀 Server running on port 5000"));
