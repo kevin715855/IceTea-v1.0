@@ -1,6 +1,9 @@
 // API Configuration
 export const API_CONFIG = {
-    BASE_URL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api',
+    // In production, prefer same-origin to avoid mixed-content (HTTPS frontend -> HTTP API).
+    // Use VITE_API_BASE_URL to override (e.g. https://api.example.com/api or /api).
+    BASE_URL: import.meta.env.VITE_API_BASE_URL
+        || (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api'),
     TIMEOUT: 10000,
 };
 

@@ -1,18 +1,50 @@
 const express = require("express");
+const fs = require("fs");
+const http = require("http");
+const https = require("https");
 const mysql = require("mysql2");
 const cors = require("cors");
 const bcrypt = require("bcrypt");
+const dotenv = require("dotenv");
 const { authMiddleware, adminOnly } = require("./middleware/auth");
 const app = express();
 
-app.use(cors({ origin: ["http://localhost:5173", "http://localhost:3000"] }));
+dotenv.config();
+
+process.on("unhandledRejection", (reason) => {
+    console.error("❌ Unhandled Rejection:", reason);
+});
+
+process.on("uncaughtException", (err) => {
+    console.error("❌ Uncaught Exception:", err);
+});
+
+// If running behind a reverse proxy (Nginx/Caddy/Cloudflare) terminating HTTPS,
+// this helps Express derive correct protocol/IP.
+app.set("trust proxy", 1);
+
+const allowedOrigins = (process.env.CORS_ORIGINS || "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+app.use(
+    cors({
+        origin: allowedOrigins.length ? allowedOrigins : true,
+    })
+);
 app.use(express.json());
 
+// Basic health check for deploy monitoring
+app.get("/api/health", (req, res) => {
+    res.json({ ok: true, timestamp: new Date().toISOString() });
+});
+
 const db = mysql.createConnection({
-    host: "localhost",
-    user: "root",
-    password: "123456",
-    database: "myapp",
+    host: process.env.DB_HOST || "localhost",
+    user: process.env.DB_USER || "root",
+    password: process.env.DB_PASSWORD || "123456",
+    database: process.env.DB_NAME || "myapp",
 });
 
 db.connect(err => {
@@ -263,4 +295,34 @@ app.get("/api/admin/stats", authMiddleware, adminOnly, async (req, res) => {
     }
 });
 
-app.listen(5000, () => console.log("🚀 Server running on port 5000"));
+const port = Number(process.env.PORT) || 5000;
+
+// Global error handler (last middleware)
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+    console.error("❌ API error:", err);
+    res.status(500).json({
+        message: "Internal Server Error",
+    });
+});
+
+const useHttps = String(process.env.USE_HTTPS || "").toLowerCase() === "true";
+if (useHttps) {
+    const certPath = process.env.SSL_CERT_PATH;
+    const keyPath = process.env.SSL_KEY_PATH;
+    if (!certPath || !keyPath) {
+        console.error("❌ USE_HTTPS=true but SSL_CERT_PATH/SSL_KEY_PATH are missing");
+        process.exit(1);
+    }
+
+    const tlsOptions = {
+        cert: fs.readFileSync(certPath),
+        key: fs.readFileSync(keyPath),
+    };
+
+    https.createServer(tlsOptions, app).listen(port, () => {
+        console.log(`🔒 HTTPS Server running on port ${port}`);
+    });
+} else {
+    http.createServer(app).listen(port, () => console.log(`🚀 Server running on port ${port}`));
+}

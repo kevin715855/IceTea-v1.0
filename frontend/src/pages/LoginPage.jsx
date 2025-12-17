@@ -83,16 +83,6 @@ const LoginPage = () => {
                         {loading ? 'Đang đăng nhập...' : 'Đăng nhập'}
                     </Button>
                 </form>
-
-                <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded">
-                    <p className="text-sm text-blue-800 font-semibold mb-2">
-                        🔑 Thông tin đăng nhập mặc định:
-                    </p>
-                    <div className="text-xs text-blue-700 space-y-1">
-                        <p>• Admin: username = <code>admin</code>, password = <code>123456</code></p>
-                        <p>• Staff: username = <code>staff</code>, password = <code>123456</code></p>
-                    </div>
-                </div>
             </Card>
         </div>
     );
